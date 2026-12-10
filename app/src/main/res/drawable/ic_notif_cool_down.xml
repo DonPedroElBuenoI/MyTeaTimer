@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Einfarbige Variante von ic_cool_down (Tasse mit Schneeflocke) für Statusleiste/Benachrichtigung -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+
+    <group
+        android:translateX="-1"
+        android:translateY="-3">
+
+        <!-- Schneeflocke -->
+        <path
+            android:pathData="M21,3.5 L21,14.5 M16.2,6.2 L25.8,11.8 M16.2,11.8 L25.8,6.2 M19.2,4.5 L21,6 L22.8,4.5 M19.2,13.5 L21,12 L22.8,13.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+
+        <!-- Untertasse -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M5,38 L37,38 A2,2 0 0 1 37,42 L5,42 A2,2 0 0 1 5,38 Z" />
+
+        <!-- Henkel -->
+        <path
+            android:pathData="M34,20 A5,5 0 0 1 34,30"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3" />
+
+        <!-- Tasse -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M8,17 L34,17 L34,27 A10,10 0 0 1 24,37 L18,37 A10,10 0 0 1 8,27 Z"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.5" />
+    </group>
+</vector>
