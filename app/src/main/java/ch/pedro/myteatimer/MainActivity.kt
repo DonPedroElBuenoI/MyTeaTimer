@@ -33,7 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TopAppBar
@@ -253,7 +252,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppTopBar(showSettings: Boolean, onOpenSettings: () -> Unit, onBack: () -> Unit) {
     TopAppBar(
@@ -391,7 +389,7 @@ fun TimerCard(
                     Text(text = timer.label, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     // Countdown gross, Statustexte kleiner, damit z. B. "Abgebrochen" nicht umbricht.
-                    val (statusText, statusStyle) = when (timer.status) {
+                    val [statusText, statusStyle] = when (timer.status) {
                         TimerStatus.RUNNING ->
                             formatTime((timer.endElapsed - now).coerceAtLeast(0L)) to
                                 MaterialTheme.typography.displayMedium

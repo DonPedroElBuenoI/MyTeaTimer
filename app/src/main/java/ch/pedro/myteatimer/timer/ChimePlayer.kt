@@ -111,7 +111,7 @@ object ChimePlayer {
             0.70 to 783.99,  // G5
             1.40 to 1046.50, // C6
         )
-        for ((startSec, freq) in notes) {
+        for ([startSec, freq] in notes) {
             val startIndex = (startSec * SAMPLE_RATE).toInt()
             for (i in startIndex until total) {
                 val t = (i - startIndex).toDouble() / SAMPLE_RATE
