@@ -17,7 +17,8 @@ val releaseSigning = Properties().apply {
 android {
     namespace = "ch.pedro.myteatimer"
     compileSdk {
-        version = release(37)
+        // 37.2: von Compose (BOM 2026.12) mindestens 37.1 verlangt.
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
