@@ -11,6 +11,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import ch.pedro.myteatimer.settings.AppSettings
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -18,18 +19,25 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Spielt einen sanften, 3 Sekunden langen Glockenspiel-Klang ab und vibriert gleich lang.
- * Beides kann jederzeit gemeinsam gestoppt werden. Muss vom Main-Thread aus verwendet werden.
+ * Spielt einen sanften Glockenspiel-Klang ab und vibriert. Wie lange jeweils, steht in den
+ * Einstellungen (Ton und Vibration getrennt, je 0–60 s); der 3 s lange Klang wird dafür
+ * wiederholt. Beides kann jederzeit gemeinsam gestoppt werden. Muss vom Main-Thread aus
+ * verwendet werden.
  */
 object ChimePlayer {
     private const val SAMPLE_RATE = 44_100
-    private const val DURATION_MS = 3_000
+    /** Länge eines Klang-Durchgangs. */
+    private const val CYCLE_MS = 3_000
+    private const val FADE_OUT_MS = 300
 
     private val handler = Handler(Looper.getMainLooper())
     private var track: AudioTrack? = null
     private var vibrator: Vibrator? = null
     private var onDone: (() -> Unit)? = null
-    private val pcm: ShortArray by lazy { generateChime() }
+    private val cycle: FloatArray by lazy { generateChimeCycle() }
+
+    /** Zuletzt erzeugte Tonspur, damit sie bei gleicher Dauer nicht neu berechnet wird. */
+    private var cachedPcm: Pair<Int, ShortArray>? = null
 
     private val alarmAudioAttributes: AudioAttributes
         get() = AudioAttributes.Builder()
@@ -43,9 +51,18 @@ object ChimePlayer {
     fun play(context: Context, onFinished: () -> Unit) {
         stop()
         onDone = onFinished
-        startVibration(context)
+        val settings = AppSettings.load(context)
+        val soundMs = settings.soundSeconds * 1000
+        val vibrationMs = settings.vibrationSeconds * 1000
+        if (vibrationMs > 0) startVibration(context, vibrationMs.toLong())
+        if (soundMs > 0) startSound(soundMs)
+        // Fertig, sobald Ton und Vibration beide vorbei sind.
+        handler.postDelayed({ stop() }, maxOf(soundMs, vibrationMs) + 100L)
+    }
+
+    private fun startSound(durationMs: Int) {
         try {
-            val data = pcm
+            val data = pcmFor(durationMs)
             val newTrack = AudioTrack.Builder()
                 .setAudioAttributes(alarmAudioAttributes)
                 .setAudioFormat(
@@ -65,7 +82,6 @@ object ChimePlayer {
             // Ohne Ton trotzdem weiter vibrieren.
             track = null
         }
-        handler.postDelayed({ stop() }, DURATION_MS + 100L)
     }
 
     fun stop() {
@@ -82,7 +98,7 @@ object ChimePlayer {
         callback?.invoke()
     }
 
-    private fun startVibration(context: Context) {
+    private fun startVibration(context: Context, durationMs: Long) {
         val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             context.getSystemService(VibratorManager::class.java)?.defaultVibrator
         } else {
@@ -91,7 +107,7 @@ object ChimePlayer {
         }
         if (v == null || !v.hasVibrator()) return
 
-        val effect = VibrationEffect.createOneShot(DURATION_MS.toLong(), VibrationEffect.DEFAULT_AMPLITUDE)
+        val effect = VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         } else {
@@ -101,9 +117,25 @@ object ChimePlayer {
         vibrator = v
     }
 
-    /** Erzeugt einen C-Dur-Dreiklang, dessen Töne nacheinander angeschlagen werden und weich ausklingen. */
-    private fun generateChime(): ShortArray {
-        val total = SAMPLE_RATE * DURATION_MS / 1000
+    /** Tonspur der gewünschten Länge: Klang wiederholt, am Ende weich ausgeblendet. */
+    private fun pcmFor(durationMs: Int): ShortArray {
+        cachedPcm?.let { if (it.first == durationMs) return it.second }
+        val total = SAMPLE_RATE / 1000 * durationMs
+        val fadeSamples = minOf(SAMPLE_RATE / 1000 * FADE_OUT_MS, total)
+        val data = ShortArray(total) { i ->
+            val fade = if (i > total - fadeSamples) (total - i).toFloat() / fadeSamples else 1f
+            (cycle[i % cycle.size] * fade * 0.6f * Short.MAX_VALUE).toInt().toShort()
+        }
+        cachedPcm = durationMs to data
+        return data
+    }
+
+    /**
+     * Ein Durchgang (3 s, auf ±1 normiert): C-Dur-Dreiklang, dessen Töne nacheinander
+     * angeschlagen werden und weich ausklingen.
+     */
+    private fun generateChimeCycle(): FloatArray {
+        val total = SAMPLE_RATE * CYCLE_MS / 1000
         val mix = FloatArray(total)
         val notes = listOf(
             0.00 to 523.25,  // C5
@@ -120,11 +152,7 @@ object ChimePlayer {
                 mix[i] += (tone * envelope).toFloat()
             }
         }
-        val fadeSamples = (0.3 * SAMPLE_RATE).toInt()
         val peak = mix.maxOf { abs(it) }.coerceAtLeast(1e-6f)
-        return ShortArray(total) { i ->
-            val fade = if (i > total - fadeSamples) (total - i).toFloat() / fadeSamples else 1f
-            (mix[i] / peak * fade * 0.6f * Short.MAX_VALUE).toInt().toShort()
-        }
+        return FloatArray(total) { i -> mix[i] / peak }
     }
 }

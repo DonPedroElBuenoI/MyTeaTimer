@@ -35,13 +35,15 @@ import ch.pedro.myteatimer.timer.ALL_TIMERS
 import ch.pedro.myteatimer.timer.TimerDefinition
 import ch.pedro.myteatimer.ui.theme.MyTeaTimerTheme
 
-/** Admin-Bereich: Theme und Timer-Dauern. Änderungen werden sofort gespeichert. */
+/** Admin-Bereich: Theme, Timer-Dauern und Signal. Änderungen werden sofort gespeichert. */
 @Composable
 fun SettingsScreen(
     settings: Settings,
     onThemeModeChange: (ThemeMode) -> Unit,
     onDurationChange: (TimerDefinition, Long) -> Unit,
     onResetDurations: () -> Unit,
+    onSoundSecondsChange: (Int) -> Unit,
+    onVibrationSecondsChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // Wird beim Zurücksetzen erhöht, damit die Eingabefelder die Standardwerte neu übernehmen.
@@ -103,6 +105,71 @@ fun SettingsScreen(
                 }
             }
         }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text("Signal bei Timer-Ende", style = MaterialTheme.typography.titleMedium)
+                SecondsEditor(
+                    key = "sound",
+                    label = "Ton",
+                    seconds = settings.soundSeconds,
+                    onSecondsChange = onSoundSecondsChange
+                )
+                SecondsEditor(
+                    key = "vibration",
+                    label = "Vibration",
+                    seconds = settings.vibrationSeconds,
+                    onSecondsChange = onVibrationSecondsChange
+                )
+            }
+        }
+    }
+}
+
+/** Eingabe einer Dauer in Sekunden (0 = aus, höchstens [MAX_ALERT_SECONDS]). */
+@Composable
+private fun SecondsEditor(
+    key: String,
+    label: String,
+    seconds: Int,
+    onSecondsChange: (Int) -> Unit
+) {
+    var text by rememberSaveable(key) { mutableStateOf(seconds.toString()) }
+    val value = text.toIntOrNull()
+    val error = when {
+        value == null -> "Bitte eine Zahl eingeben"
+        value > MAX_ALERT_SECONDS -> "Höchstens $MAX_ALERT_SECONDS Sekunden"
+        else -> null
+    }
+
+    Column {
+        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+        OutlinedTextField(
+            value = text,
+            onValueChange = { input ->
+                val digits = input.filter(Char::isDigit).take(2)
+                text = digits
+                digits.toIntOrNull()
+                    ?.takeIf { it <= MAX_ALERT_SECONDS }
+                    ?.let(onSecondsChange)
+            },
+            label = { Text("Sek") },
+            singleLine = true,
+            isError = error != null,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number, imeAction = ImeAction.Done
+            ),
+            modifier = Modifier.width(100.dp)
+        )
+        Text(
+            text = error ?: if (value == 0) "Aus" else "0 = aus, höchstens $MAX_ALERT_SECONDS",
+            color = if (error != null) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 
@@ -193,7 +260,9 @@ fun SettingsScreenPreview() {
             settings = Settings(durationOverrides = mapOf(ALL_TIMERS[0].id to 3 * 60_000L + 30_000L)),
             onThemeModeChange = {},
             onDurationChange = { _, _ -> },
-            onResetDurations = {}
+            onResetDurations = {},
+            onSoundSecondsChange = {},
+            onVibrationSecondsChange = {}
         )
     }
 }

@@ -192,6 +192,10 @@ class MainActivity : ComponentActivity() {
                                 AppSettings.setDuration(this, def, millis)
                             },
                             onResetDurations = { AppSettings.resetDurations(this) },
+                            onSoundSecondsChange = { AppSettings.setSoundSeconds(this, it) },
+                            onVibrationSecondsChange = {
+                                AppSettings.setVibrationSeconds(this, it)
+                            },
                             // Platz für die Tastatur freihalten, damit das fokussierte Feld
                             // sichtbar bleibt (Navigationsleiste ist in innerPadding schon drin).
                             modifier = Modifier
