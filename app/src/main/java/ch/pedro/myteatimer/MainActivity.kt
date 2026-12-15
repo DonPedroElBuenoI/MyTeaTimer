@@ -80,9 +80,6 @@ class MainActivity : ComponentActivity() {
             if (granted) TimerController.refreshNotifications(this)
         }
 
-    /** Wird gesetzt, wenn die App über eine Benachrichtigung zurückgeholt wird. */
-    private var openedFromNotification = false
-
     /** Einstellungen sichtbar? (In der Activity, damit sie nach dem Entsperren geöffnet werden können.) */
     private var showSettings by mutableStateOf(false)
 
@@ -94,7 +91,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openedFromNotification = intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)
         applyShowWhenLocked(intent)
     }
 
@@ -143,20 +139,6 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_SHOW_SETTINGS, showSettings)
-    }
-
-    /**
-     * Die bereits laufende App kommt wieder in den Vordergrund: Läuft kein Timer, verhält sie sich
-     * wie nach „Timer neu starten“. Ausnahme: Öffnen über eine Benachrichtigung, damit z. B. die
-     * Fertig-Meldung des Timers sichtbar bleibt.
-     */
-    override fun onRestart() {
-        super.onRestart()
-        if (openedFromNotification) {
-            openedFromNotification = false
-        } else {
-            TimerController.restartAllIfIdle(this)
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
