@@ -12,6 +12,9 @@
         tools:ignore="ExactAlarmPolicy" />
     <!-- Vibration bei Timer-Ende -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Ton bei Timer-Ende über einen kurzen Vordergrunddienst (sonst im Hintergrund stumm) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:allowBackup="true"
@@ -51,6 +54,12 @@
         <receiver
             android:name=".timer.TimerReceiver"
             android:exported="false" />
+
+        <!-- Spielt den Ton bei Timer-Ende ab (einige Sekunden) -->
+        <service
+            android:name=".timer.ChimeService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

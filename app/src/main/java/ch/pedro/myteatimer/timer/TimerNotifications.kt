@@ -104,22 +104,27 @@ object TimerNotifications {
     }
 
     fun showRinging(context: Context, timer: TeaTimer) {
+        post(context, timer.id, buildRinging(context, timer))
+    }
+
+    /** Klingel-Meldung; dient auch als Benachrichtigung des [ChimeService]. */
+    fun buildRinging(context: Context, timer: TeaTimer): Notification {
         doneShownAt[timer.id] = SystemClock.elapsedRealtime()
-        val timeout = doneTimeoutMillis(timer) ?: return cancel(context, timer.id)
-        val notification = baseBuilder(context, CHANNEL_DONE, timer)
+        return baseBuilder(context, CHANNEL_DONE, timer)
             .setContentTitle("${timer.label} – fertig!")
             .setContentText("Die Zeit ist um.")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setTimeoutAfter(timeout)
+            .setTimeoutAfter(DONE_VISIBLE_MILLIS)
+            // Als Dienst-Meldung sofort anzeigen (sonst verzögert Android sie bis zu 10 s).
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(
                 0, "Ton stoppen",
                 TimerReceiver.pendingIntent(context, TimerReceiver.ACTION_STOP_SOUND, timer.id)
             )
             .addContinueWithGreenTeaAction(context, timer)
             .build()
-        post(context, timer.id, notification)
     }
 
     fun showFinished(context: Context, timer: TeaTimer) {

@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import ch.pedro.myteatimer.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,12 +129,38 @@ object TimerController {
             return
         }
         updateStatus(appContext, id, TimerStatus.RINGING)
+        // Ton über einen Vordergrunddienst, sonst schaltet Android ihn im Hintergrund stumm.
+        val serviceStarted = runCatching {
+            ContextCompat.startForegroundService(appContext, ChimeService.intent(appContext, id))
+        }.isSuccess
+        if (serviceStarted) {
+            onComplete()
+            return
+        }
+        // Rückfall: direkt abspielen (im Hintergrund evtl. stumm, Vibration funktioniert).
         TimerNotifications.showRinging(appContext, timer)
         ChimePlayer.play(appContext) {
-            updateStatus(appContext, id, TimerStatus.FINISHED)
-            TimerNotifications.showFinished(appContext, timer)
+            onChimeFinished(appContext, timer)
             onComplete()
         }
+    }
+
+    /** Der klingelnde Timer mit dieser ID oder null, falls er nicht (mehr) klingelt. */
+    fun ringingTimer(context: Context, id: Int): TeaTimer? {
+        ensureLoaded(context)
+        return find(id)?.takeIf { it.status == TimerStatus.RINGING }
+    }
+
+    /**
+     * Ton ist fertig (abgelaufen oder gestoppt): Timer als fertig markieren und die Fertig-Meldung
+     * zeigen. [timer] ist der Timer beim Klingeln, damit z. B. „Kräutertee – fertig!“ erscheint,
+     * auch wenn an seiner Stelle danach wieder der Schwarztee steht.
+     */
+    fun onChimeFinished(context: Context, timer: TeaTimer) {
+        ensureLoaded(context)
+        if (find(timer.id)?.status != TimerStatus.RINGING) return
+        updateStatus(context, timer.id, TimerStatus.FINISHED)
+        TimerNotifications.showFinished(context, timer)
     }
 
     fun stopSound() {
