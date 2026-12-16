@@ -43,7 +43,7 @@ class ChimeService : Service() {
         }
 
         val appContext = applicationContext
-        ChimePlayer.play(appContext) {
+        ChimePlayer.play(appContext, timer.id) {
             // Zuerst den Dienst lösen, damit die Meldung danach als normale Meldung bleibt.
             stopIfLatest(startId)
             TimerController.onChimeFinished(appContext, timer)

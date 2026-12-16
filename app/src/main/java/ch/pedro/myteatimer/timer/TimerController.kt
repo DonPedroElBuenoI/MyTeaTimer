@@ -139,7 +139,7 @@ object TimerController {
         }
         // Rückfall: direkt abspielen (im Hintergrund evtl. stumm, Vibration funktioniert).
         TimerNotifications.showRinging(appContext, timer)
-        ChimePlayer.play(appContext) {
+        ChimePlayer.play(appContext, id) {
             onChimeFinished(appContext, timer)
             onComplete()
         }

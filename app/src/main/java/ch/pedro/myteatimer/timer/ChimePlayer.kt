@@ -12,16 +12,11 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import ch.pedro.myteatimer.settings.AppSettings
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.min
-import kotlin.math.sin
 
 /**
- * Spielt einen sanften Glockenspiel-Klang ab und vibriert. Wie lange jeweils, steht in den
- * Einstellungen (Ton und Vibration getrennt, je 0–60 s); der 3 s lange Klang wird dafür
- * wiederholt. Beides kann jederzeit gemeinsam gestoppt werden. Muss vom Main-Thread aus
+ * Spielt die Melodie des Timers ab (siehe Melodies.kt) und vibriert. Wie lange jeweils, steht
+ * in den Einstellungen (Ton und Vibration getrennt, je 0–60 s); die 3 s lange Melodie wird
+ * dafür wiederholt. Beides kann jederzeit gemeinsam gestoppt werden. Muss vom Main-Thread aus
  * verwendet werden.
  */
 object ChimePlayer {
@@ -34,10 +29,11 @@ object ChimePlayer {
     private var track: AudioTrack? = null
     private var vibrator: Vibrator? = null
     private var onDone: (() -> Unit)? = null
-    private val cycle: FloatArray by lazy { generateChimeCycle() }
+    /** Ein Melodie-Durchgang pro Timer-ID. */
+    private val cycles = mutableMapOf<Int, FloatArray>()
 
-    /** Zuletzt erzeugte Tonspur, damit sie bei gleicher Dauer nicht neu berechnet wird. */
-    private var cachedPcm: Pair<Int, ShortArray>? = null
+    /** Zuletzt erzeugte Tonspur (Timer-ID, Dauer), damit sie nicht neu berechnet wird. */
+    private var cachedPcm: Triple<Int, Int, ShortArray>? = null
 
     private val alarmAudioAttributes: AudioAttributes
         get() = AudioAttributes.Builder()
@@ -48,21 +44,21 @@ object ChimePlayer {
     /**
      * Startet Klang und Vibration. [onFinished] wird genau einmal aufgerufen – nach Ablauf oder bei [stop].
      */
-    fun play(context: Context, onFinished: () -> Unit) {
+    fun play(context: Context, timerId: Int, onFinished: () -> Unit) {
         stop()
         onDone = onFinished
         val settings = AppSettings.load(context)
         val soundMs = settings.soundSeconds * 1000
         val vibrationMs = settings.vibrationSeconds * 1000
         if (vibrationMs > 0) startVibration(context, vibrationMs.toLong())
-        if (soundMs > 0) startSound(soundMs)
+        if (soundMs > 0) startSound(timerId, soundMs)
         // Fertig, sobald Ton und Vibration beide vorbei sind.
         handler.postDelayed({ stop() }, maxOf(soundMs, vibrationMs) + 100L)
     }
 
-    private fun startSound(durationMs: Int) {
+    private fun startSound(timerId: Int, durationMs: Int) {
         try {
-            val data = pcmFor(durationMs)
+            val data = pcmFor(timerId, durationMs)
             val newTrack = AudioTrack.Builder()
                 .setAudioAttributes(alarmAudioAttributes)
                 .setAudioFormat(
@@ -117,42 +113,19 @@ object ChimePlayer {
         vibrator = v
     }
 
-    /** Tonspur der gewünschten Länge: Klang wiederholt, am Ende weich ausgeblendet. */
-    private fun pcmFor(durationMs: Int): ShortArray {
-        cachedPcm?.let { if (it.first == durationMs) return it.second }
+    /** Tonspur der gewünschten Länge: Melodie wiederholt, am Ende weich ausgeblendet. */
+    private fun pcmFor(timerId: Int, durationMs: Int): ShortArray {
+        cachedPcm?.let { if (it.first == timerId && it.second == durationMs) return it.third }
+        val cycle = cycles.getOrPut(timerId) {
+            synthesizeMelody(timerId, SAMPLE_RATE, SAMPLE_RATE * CYCLE_MS / 1000)
+        }
         val total = SAMPLE_RATE / 1000 * durationMs
         val fadeSamples = minOf(SAMPLE_RATE / 1000 * FADE_OUT_MS, total)
         val data = ShortArray(total) { i ->
             val fade = if (i > total - fadeSamples) (total - i).toFloat() / fadeSamples else 1f
             (cycle[i % cycle.size] * fade * 0.6f * Short.MAX_VALUE).toInt().toShort()
         }
-        cachedPcm = durationMs to data
+        cachedPcm = Triple(timerId, durationMs, data)
         return data
-    }
-
-    /**
-     * Ein Durchgang (3 s, auf ±1 normiert): C-Dur-Dreiklang, dessen Töne nacheinander
-     * angeschlagen werden und weich ausklingen.
-     */
-    private fun generateChimeCycle(): FloatArray {
-        val total = SAMPLE_RATE * CYCLE_MS / 1000
-        val mix = FloatArray(total)
-        val notes = listOf(
-            0.00 to 523.25,  // C5
-            0.35 to 659.25,  // E5
-            0.70 to 783.99,  // G5
-            1.40 to 1046.50, // C6
-        )
-        for ([startSec, freq] in notes) {
-            val startIndex = (startSec * SAMPLE_RATE).toInt()
-            for (i in startIndex until total) {
-                val t = (i - startIndex).toDouble() / SAMPLE_RATE
-                val envelope = exp(-t * 2.2) * min(1.0, t / 0.005)
-                val tone = sin(2 * PI * freq * t) + 0.3 * sin(4 * PI * freq * t) * exp(-t * 3)
-                mix[i] += (tone * envelope).toFloat()
-            }
-        }
-        val peak = mix.maxOf { abs(it) }.coerceAtLeast(1e-6f)
-        return FloatArray(total) { i -> mix[i] / peak }
     }
 }
