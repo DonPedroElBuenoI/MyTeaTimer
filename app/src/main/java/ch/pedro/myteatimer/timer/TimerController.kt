@@ -1,26 +1,24 @@
 package ch.pedro.myteatimer.timer
 
-import android.app.AlarmManager
 import android.content.Context
-import android.content.SharedPreferences
-import android.os.Build
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import ch.pedro.myteatimer.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Zentrale Steuerung der Timer: Zustand, Alarme, Benachrichtigungen und Ton.
- * Wird von der Activity und vom [TimerReceiver] verwendet (immer auf dem Main-Thread).
+ * Zentrale Steuerung der Timer. Verbindet die Bausteine:
+ * - [TimerLogic]: Regeln (was passiert mit dem Zustand),
+ * - [TimerStore]: Speichern und Laden,
+ * - [TimerAlarms]: Alarme bei Timer-Ende,
+ * - [TimerNotifications], [ChimeService] und [ChimePlayer]: Meldungen und Ton.
+ *
+ * Wird von der Activity, dem [TimerReceiver], dem [ChimeService] und der Kachel verwendet
+ * (immer auf dem Main-Thread).
  */
 object TimerController {
-    private const val PREFS_NAME = "tea_timers"
-    private const val KEY_BOOT_COUNT = "boot_count"
-
     private val _timers = MutableStateFlow<List<TeaTimer>>(emptyList())
     val timers: StateFlow<List<TeaTimer>> = _timers.asStateFlow()
 
@@ -33,30 +31,27 @@ object TimerController {
     fun restoreAlarms(context: Context) {
         ensureLoaded(context)
         val now = SystemClock.elapsedRealtime()
-        _timers.value.filter { it.status == TimerStatus.RUNNING }.forEach { timer ->
-            if (timer.endElapsed > now) {
-                scheduleAlarm(context, timer)
-            } else {
-                updateStatus(context, timer.id, TimerStatus.FINISHED)
-                TimerNotifications.cancel(context, timer.id)
-            }
+        TimerLogic.pending(_timers.value, now).forEach { TimerAlarms.schedule(context, it) }
+        TimerLogic.expired(_timers.value, now).forEach { timer ->
+            updateStatus(context, timer.id, TimerStatus.FINISHED)
+            TimerNotifications.cancel(context, timer.id)
         }
     }
 
     /** Startet die Anfangs-Timer, sofern gerade keiner läuft oder klingelt. */
     fun startAllIfIdle(context: Context) {
         ensureLoaded(context)
-        if (_timers.value.any { it.isActive }) return
+        if (TimerLogic.hasActive(_timers.value)) return
         startInitialTimers(context)
     }
 
     /**
      * Wie „Timer neu starten“, aber nur wenn gerade kein Timer läuft oder klingelt.
-     * Wird aufgerufen, wenn die bereits laufende App wieder in den Vordergrund kommt.
+     * Wird von der Schnelleinstellungs-Kachel verwendet.
      */
     fun restartAllIfIdle(context: Context) {
         ensureLoaded(context)
-        if (_timers.value.any { it.isActive }) return
+        if (TimerLogic.hasActive(_timers.value)) return
         restartAll(context)
     }
 
@@ -68,7 +63,7 @@ object TimerController {
         ensureLoaded(context)
         ChimePlayer.stop()
         ALL_TIMERS.forEach {
-            alarmManager(context).cancel(alarmIntent(context, it.id))
+            TimerAlarms.cancel(context, it.id)
             TimerNotifications.cancel(context, it.id)
         }
         startInitialTimers(context, withHerbalTea)
@@ -76,15 +71,14 @@ object TimerController {
 
     /** Startet die Anfangs-Timer; mit [withHerbalTea] ersetzt der Kräutertee den Schwarztee. */
     private fun startInitialTimers(context: Context, withHerbalTea: Boolean = false) {
-        val now = SystemClock.elapsedRealtime()
         val settings = AppSettings.load(context)
-        val definitions =
-            if (withHerbalTea) listOf(HERBAL_TEA_TIMER, COOL_DOWN_TIMER) else INITIAL_TIMERS
-        val newTimers = definitions.map { it.start(now, settings.durationFor(it)) }
+        val newTimers = TimerLogic.initialTimers(
+            SystemClock.elapsedRealtime(), withHerbalTea, settings::durationFor
+        )
         // Eine evtl. noch sichtbare Grüntee-Meldung entfernen.
         TimerNotifications.cancel(context, TIMER_GREEN_TEA)
         save(context, newTimers)
-        newTimers.forEach { scheduleAlarm(context, it) }
+        newTimers.forEach { TimerAlarms.schedule(context, it) }
         showRunningNotifications(context)
     }
 
@@ -101,25 +95,22 @@ object TimerController {
         }
         if (find(TIMER_GREEN_TEA)?.isActive == true) return
 
-        val greenTea = GREEN_TEA_TIMER.start(
-            SystemClock.elapsedRealtime(),
-            AppSettings.load(context).durationFor(GREEN_TEA_TIMER)
-        )
-        save(context, _timers.value.filterNot { it.id == TIMER_GREEN_TEA } + greenTea)
-        scheduleAlarm(context, greenTea)
+        val duration = AppSettings.load(context).durationFor(GREEN_TEA_TIMER)
+        save(context, TimerLogic.withGreenTea(_timers.value, SystemClock.elapsedRealtime(), duration))
+        find(TIMER_GREEN_TEA)?.let { TimerAlarms.schedule(context, it) }
         // Alle neu anzeigen, damit der Schwarztee oberhalb des Grüntees bleibt.
         showRunningNotifications(context)
     }
 
     fun cancel(context: Context, id: Int) {
         ensureLoaded(context)
-        val timer = find(id) ?: return
-        if (timer.status != TimerStatus.RUNNING) return
-        alarmManager(context).cancel(alarmIntent(context, id))
+        if (find(id)?.status != TimerStatus.RUNNING) return
+        TimerAlarms.cancel(context, id)
         TimerNotifications.cancel(context, id)
         updateStatus(context, id, TimerStatus.CANCELLED)
     }
 
+    /** Alarm bei Timer-Ende (vom [TimerReceiver]); [onComplete] gibt den Receiver wieder frei. */
     fun onTimerFinished(context: Context, id: Int, onComplete: () -> Unit) {
         val appContext = context.applicationContext
         ensureLoaded(appContext)
@@ -173,96 +164,33 @@ object TimerController {
         showRunningNotifications(context)
     }
 
-    /**
-     * Zeigt die Benachrichtigungen aller laufenden Timer an. Android zeigt die zuletzt gepostete
-     * oben; deshalb in absteigender Anzeigereihenfolge posten, damit Schwarz- bzw. Kräutertee
-     * zuoberst steht, gefolgt von Abkühlen und Grüntee.
-     */
     private fun showRunningNotifications(context: Context) {
-        _timers.value.filter { it.status == TimerStatus.RUNNING }
-            .sortedByDescending { displayOrder(it.id) }
+        TimerLogic.runningInNotificationOrder(_timers.value)
             .forEach { TimerNotifications.showRunning(context, it) }
     }
 
-    private fun scheduleAlarm(context: Context, timer: TeaTimer) {
-        val am = alarmManager(context)
-        val pi = alarmIntent(context, timer.id)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, timer.endElapsed, pi)
-        } else {
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, timer.endElapsed, pi)
-        }
-    }
-
-    private fun alarmIntent(context: Context, id: Int) =
-        TimerReceiver.pendingIntent(context, TimerReceiver.ACTION_FINISHED, id)
-
-    private fun alarmManager(context: Context) =
-        context.getSystemService(AlarmManager::class.java)
-
-    private fun find(id: Int) = _timers.value.firstOrNull { it.id == id }
+    private fun find(id: Int) = TimerLogic.find(_timers.value, id)
 
     private fun updateStatus(context: Context, id: Int, status: TimerStatus) {
-        save(context, _timers.value.map { if (it.id == id) it.copy(status = status) else it })
+        save(context, TimerLogic.withStatus(_timers.value, id, status))
     }
 
-    // --- Persistenz ---
-
-    private fun prefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    private fun bootCount(context: Context): Int =
-        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+    // --- Zustand laden und speichern ---
 
     private fun ensureLoaded(context: Context) {
         if (loaded) return
         loaded = true
-        val prefs = prefs(context)
-        // elapsedRealtime beginnt nach einem Neustart bei 0 – alte Werte sind dann ungültig.
-        if (prefs.getInt(KEY_BOOT_COUNT, -1) != bootCount(context)) return
-        _timers.value = normalized(context, ALL_TIMERS.mapNotNull { def ->
-            val statusName = prefs.getString("status_${def.id}", null) ?: return@mapNotNull null
-            var status = runCatching { TimerStatus.valueOf(statusName) }.getOrNull()
-                ?: return@mapNotNull null
-            // Ein Klingeln kann einen Prozess-Neustart nicht überdauern.
-            if (status == TimerStatus.RINGING) status = TimerStatus.FINISHED
-            TeaTimer(
-                def.id, def.label,
-                prefs.getLong("duration_${def.id}", def.durationMillis),
-                prefs.getLong("end_${def.id}", 0L),
-                status
-            )
-        })
+        val stored = TimerStore.load(context)
+            .map { it.copy(status = TimerLogic.restoredStatus(it.status)) }
+        _timers.value = normalized(context, stored)
     }
 
-    /**
-     * Ein abgelaufener oder abgebrochener Kräutertee wird wieder durch den Schwarztee ersetzt
-     * (gleicher Status, gleiche Position). Ausserdem nach Anzeigereihenfolge sortieren.
-     */
     private fun normalized(context: Context, timers: List<TeaTimer>): List<TeaTimer> =
-        timers.map { timer ->
-            if (timer.id == TIMER_HERBAL_TEA && !timer.isActive) {
-                timer.copy(
-                    id = BLACK_TEA_TIMER.id,
-                    label = BLACK_TEA_TIMER.label,
-                    durationMillis = AppSettings.load(context).durationFor(BLACK_TEA_TIMER)
-                )
-            } else {
-                timer
-            }
-        }.sortedBy { displayOrder(it.id) }
+        TimerLogic.normalized(timers, AppSettings.load(context).durationFor(BLACK_TEA_TIMER))
 
     private fun save(context: Context, newTimers: List<TeaTimer>) {
         val timers = normalized(context, newTimers)
         _timers.value = timers
-        prefs(context).edit {
-            clear()
-            putInt(KEY_BOOT_COUNT, bootCount(context))
-            timers.forEach {
-                putString("status_${it.id}", it.status.name)
-                putLong("end_${it.id}", it.endElapsed)
-                putLong("duration_${it.id}", it.durationMillis)
-            }
-        }
+        TimerStore.save(context, timers)
     }
 }

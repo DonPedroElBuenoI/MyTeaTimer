@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.VolumeShaper
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,9 +16,9 @@ import ch.pedro.myteatimer.settings.AppSettings
 
 /**
  * Spielt die Melodie des Timers ab (siehe Melodies.kt) und vibriert. Wie lange jeweils, steht
- * in den Einstellungen (Ton und Vibration getrennt, je 0–60 s); die 3 s lange Melodie wird
- * dafür wiederholt. Beides kann jederzeit gemeinsam gestoppt werden. Muss vom Main-Thread aus
- * verwendet werden.
+ * in den Einstellungen (Ton und Vibration getrennt, je 0–60 s). Die 3 s lange Melodie wird von
+ * Android in einer Schleife wiederholt und am Ende weich ausgeblendet. Beides kann jederzeit
+ * gemeinsam gestoppt werden. Muss vom Main-Thread aus verwendet werden.
  */
 object ChimePlayer {
     private const val SAMPLE_RATE = 44_100
@@ -29,11 +30,8 @@ object ChimePlayer {
     private var track: AudioTrack? = null
     private var vibrator: Vibrator? = null
     private var onDone: (() -> Unit)? = null
-    /** Ein Melodie-Durchgang pro Timer-ID. */
-    private val cycles = mutableMapOf<Int, FloatArray>()
-
-    /** Zuletzt erzeugte Tonspur (Timer-ID, Dauer), damit sie nicht neu berechnet wird. */
-    private var cachedPcm: Triple<Int, Int, ShortArray>? = null
+    /** Ein Melodie-Durchgang pro Timer-ID, einmal berechnet und dann wiederverwendet. */
+    private val cycles = mutableMapOf<Int, ShortArray>()
 
     private val alarmAudioAttributes: AudioAttributes
         get() = AudioAttributes.Builder()
@@ -56,9 +54,10 @@ object ChimePlayer {
         handler.postDelayed({ stop() }, maxOf(soundMs, vibrationMs) + 100L)
     }
 
+    /** Melodie in Schleife abspielen; nach [durationMs] ausgeblendet und gestoppt. */
     private fun startSound(timerId: Int, durationMs: Int) {
         try {
-            val data = pcmFor(timerId, durationMs)
+            val data = cycleFor(timerId)
             val newTrack = AudioTrack.Builder()
                 .setAudioAttributes(alarmAudioAttributes)
                 .setAudioFormat(
@@ -72,21 +71,43 @@ object ChimePlayer {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
             newTrack.write(data, 0, data.size)
+            // Ganzen Durchgang endlos wiederholen; gestoppt wird über den Handler.
+            newTrack.setLoopPoints(0, data.size, -1)
             newTrack.play()
             track = newTrack
+
+            // Am Ende weich ausblenden (die Schleife endet sonst mitten im Klang mit einem Knacken).
+            val fadeMs = minOf(FADE_OUT_MS, durationMs)
+            handler.postDelayed({ fadeOut(newTrack, fadeMs) }, (durationMs - fadeMs).toLong())
+            handler.postDelayed({ stopSound() }, durationMs.toLong())
         } catch (_: Exception) {
             // Ohne Ton trotzdem weiter vibrieren.
-            track = null
+            stopSound()
         }
     }
 
-    fun stop() {
-        handler.removeCallbacksAndMessages(null)
+    private fun fadeOut(audioTrack: AudioTrack, fadeMs: Int) {
+        if (audioTrack !== track) return
+        val config = VolumeShaper.Configuration.Builder()
+            .setDuration(fadeMs.toLong())
+            .setCurve(floatArrayOf(0f, 1f), floatArrayOf(1f, 0f))
+            .setInterpolatorType(VolumeShaper.Configuration.INTERPOLATOR_TYPE_LINEAR)
+            .build()
+        runCatching { audioTrack.createVolumeShaper(config).apply(VolumeShaper.Operation.PLAY) }
+    }
+
+    /** Nur den Ton beenden (die Vibration kann länger dauern). */
+    private fun stopSound() {
         track?.let {
             runCatching { it.stop() }
             it.release()
         }
         track = null
+    }
+
+    fun stop() {
+        handler.removeCallbacksAndMessages(null)
+        stopSound()
         vibrator?.cancel()
         vibrator = null
         val callback = onDone
@@ -113,19 +134,9 @@ object ChimePlayer {
         vibrator = v
     }
 
-    /** Tonspur der gewünschten Länge: Melodie wiederholt, am Ende weich ausgeblendet. */
-    private fun pcmFor(timerId: Int, durationMs: Int): ShortArray {
-        cachedPcm?.let { if (it.first == timerId && it.second == durationMs) return it.third }
-        val cycle = cycles.getOrPut(timerId) {
-            synthesizeMelody(timerId, SAMPLE_RATE, SAMPLE_RATE * CYCLE_MS / 1000)
-        }
-        val total = SAMPLE_RATE / 1000 * durationMs
-        val fadeSamples = minOf(SAMPLE_RATE / 1000 * FADE_OUT_MS, total)
-        val data = ShortArray(total) { i ->
-            val fade = if (i > total - fadeSamples) (total - i).toFloat() / fadeSamples else 1f
-            (cycle[i % cycle.size] * fade * 0.6f * Short.MAX_VALUE).toInt().toShort()
-        }
-        cachedPcm = Triple(timerId, durationMs, data)
-        return data
+    /** Ein Durchgang der Melodie als 16-Bit-Samples (60 % Lautstärke). */
+    private fun cycleFor(timerId: Int): ShortArray = cycles.getOrPut(timerId) {
+        val melody = synthesizeMelody(timerId, SAMPLE_RATE, SAMPLE_RATE * CYCLE_MS / 1000)
+        ShortArray(melody.size) { i -> (melody[i] * 0.6f * Short.MAX_VALUE).toInt().toShort() }
     }
 }
