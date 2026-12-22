@@ -29,6 +29,12 @@ object TimerNotifications {
     /** So lange bleibt die "Die Zeit ist um."-Meldung sichtbar. */
     private const val DONE_VISIBLE_MILLIS = 60_000L
 
+    /** Beim Abkühlen länger, damit genug Zeit für „Weiter mit Grüntee“ bleibt. */
+    private const val COOL_DOWN_DONE_VISIBLE_MILLIS = 3 * 60_000L
+
+    private fun doneVisibleMillis(timerId: Int): Long =
+        if (timerId == TIMER_COOL_DOWN) COOL_DOWN_DONE_VISIBLE_MILLIS else DONE_VISIBLE_MILLIS
+
     /** Zeitpunkt (elapsedRealtime), an dem die Fertig-Meldung eines Timers erschienen ist. */
     private val doneShownAt = mutableMapOf<Int, Long>()
 
@@ -116,7 +122,7 @@ object TimerNotifications {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setTimeoutAfter(DONE_VISIBLE_MILLIS)
+            .setTimeoutAfter(doneVisibleMillis(timer.id))
             // Als Dienst-Meldung sofort anzeigen (sonst verzögert Android sie bis zu 10 s).
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(
@@ -148,12 +154,13 @@ object TimerNotifications {
     }
 
     /**
-     * Verbleibende Anzeigedauer der Fertig-Meldung oder null, wenn die 60 s schon vorbei sind.
+     * Verbleibende Anzeigedauer der Fertig-Meldung oder null, wenn sie schon vorbei ist
+     * (60 s, beim Abkühlen 3 min).
      * Ist der Prozess inzwischen neu gestartet worden, gilt das Timer-Ende als Erscheinungszeitpunkt.
      */
     private fun doneTimeoutMillis(timer: TeaTimer): Long? {
         val shownAt = doneShownAt[timer.id] ?: timer.endElapsed
-        val remaining = DONE_VISIBLE_MILLIS - (SystemClock.elapsedRealtime() - shownAt)
+        val remaining = doneVisibleMillis(timer.id) - (SystemClock.elapsedRealtime() - shownAt)
         return remaining.takeIf { it > 0 }
     }
 
