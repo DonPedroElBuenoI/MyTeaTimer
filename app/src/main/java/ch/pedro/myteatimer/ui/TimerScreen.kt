@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,9 @@ import ch.pedro.myteatimer.ui.theme.MyTeaTimerTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
+
+/** Höhe der Aktions-Buttons, rund 15 % höher als der Material-Standard (40 dp). */
+private val ActionButtonHeight = 46.dp
 
 /** Hauptbildschirm: eine Karte pro Timer und die Buttons zum Neustarten. */
 @Composable
@@ -84,7 +88,10 @@ fun TimerScreen(
                 },
                 extraButton = if (timer.id == TIMER_COOL_DOWN) {
                     {
-                        OutlinedButton(onClick = onContinueWithGreenTea) {
+                        OutlinedButton(
+                            onClick = onContinueWithGreenTea,
+                            modifier = Modifier.heightIn(min = ActionButtonHeight)
+                        ) {
                             Text("Weiter mit Grüntee")
                         }
                     }
@@ -97,7 +104,8 @@ fun TimerScreen(
             onClick = {
                 onRestart()
                 scope.launch { scrollState.scrollTo(0) }
-            }
+            },
+            modifier = Modifier.heightIn(min = ActionButtonHeight)
         ) {
             Text("Timer neu starten")
         }
@@ -105,7 +113,8 @@ fun TimerScreen(
             onClick = {
                 onRestartWithHerbalTea()
                 scope.launch { scrollState.scrollTo(0) }
-            }
+            },
+            modifier = Modifier.heightIn(min = ActionButtonHeight)
         ) {
             Text("Timer neu starten mit Kräutertee")
         }
