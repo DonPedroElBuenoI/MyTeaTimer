@@ -27,8 +27,8 @@ android {
         targetSdk = 37
         // Bei jeder neuen Version erhöhen: versionCode immer um 1 (muss steigen, damit Android
         // ein Update akzeptiert), versionName nach Bedarf (z. B. 1.2 für neue Funktionen).
-        versionCode = 9
-        versionName = "2.2"
+        versionCode = 10
+        versionName = "2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

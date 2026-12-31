@@ -188,18 +188,20 @@ private fun DurationEditor(
         mutableStateOf((totalSeconds % 60).toString())
     }
 
-    val min = minutes.toIntOrNull()
-    val sec = seconds.toIntOrNull()
+    // Leeres Feld zählt als 0 (die Felder enthalten nur Ziffern).
+    fun valueOf(field: String): Int = field.toIntOrNull() ?: 0
+
+    val min = valueOf(minutes)
+    val sec = valueOf(seconds)
     val error = when {
-        min == null || sec == null -> "Bitte Zahlen eingeben"
         sec > 59 -> "Sekunden: 0–59"
         min == 0 && sec == 0 -> "Dauer muss grösser als 0 sein"
         else -> null
     }
 
     fun commit(newMinutes: String, newSeconds: String) {
-        val m = newMinutes.toIntOrNull() ?: return
-        val s = newSeconds.toIntOrNull() ?: return
+        val m = valueOf(newMinutes)
+        val s = valueOf(newSeconds)
         if (s > 59 || (m == 0 && s == 0)) return
         onDurationChange((m * 60L + s) * 1000L)
     }
